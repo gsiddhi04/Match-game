@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Secret Letter — Memory Game</title>
+  <style>
+    :root{
+      --bg: #fff4f8;
+      --card: #fff;
+      --accent: #ff6b9a;
+      --muted: #f3cfe0;
+      --text: #3b2a2a;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;
+      background: linear-gradient(180deg,var(--bg),#fff8fb);
+      color:var(--text);
+      min-height:100vh;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      padding:24px;
+    }
+    .container{
+      width:100%;
+      max-width:900px;
+      text-align:center;
+    }
+    header{margin-bottom:16px}
+    h1{margin:8px 0;font-size:28px;color:var(--accent)}
+    p.lead{margin:0 0 18px;color:#6b4750}
+
+    .board{
+      display:grid;
+      grid-template-columns:repeat(auto-fit,minmax(100px,1fr));
+      gap:12px;
+      margin:20px 0 10px;
+    }
+    .card{
+      background:linear-gradient(180deg,var(--card),#fff);
+      border-radius:12px;
+      padding:18px;
+      aspect-ratio:1/1;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      box-shadow:0 6px 18px rgba(107,71,80,0.12);
+      cursor:pointer;
+      position:relative;
+      transform-style:preserve-3d;
+      transition:transform .45s cubic-bezier(.2,.9,.3,1);
+      user-select:none;
+    }
+    .card.flipped{transform:rotateY(180deg)}
+    .card.locked{cursor:default;opacity:.95}
+    .face{
+      position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border-radius:12px;font-size:38px;backface-visibility:hidden;
+    }
+    .face.front{background:linear-gradient(180deg,var(--muted),#fff);transform:rotateY(180deg);}
+    .face.back{font-size:32px}
+
+    .controls{display:flex;gap:8px;justify-content:center;margin-top:12px}
+    button.btn{background:var(--accent);border:0;color:white;padding:10px 16px;border-radius:10px;font-weight:600;cursor:pointer;box-shadow:0 6px 18px rgba(255,107,154,0.2)}
+    button.btn.ghost{background:transparent;color:var(--accent);box-shadow:none;border:2px solid rgba(255,107,154,0.12)}
+
+    .status{margin-top:10px;color:#874650}
+
+    /* modal */
+    .modal{
+      position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:linear-gradient(180deg,rgba(59,42,42,0.08),rgba(59,42,42,0.06));backdrop-filter: blur(4px);
+    }
+    .modal.show{display:flex}
+    .card-modal{
+      background:white;padding:28px;border-radius:16px;max-width:520px;width:90%;box-shadow:0 20px 60px rgba(59,42,42,0.18);text-align:center;position:relative;
+    }
+    .reveal-msg{font-size:20px;line-height:1.4;color:#2b1a1a;margin:12px 0}
+    .hearts-anim{position:absolute;left:-8px;top:-8px;right:-8px;bottom:-8px;pointer-events:none;overflow:hidden}
+    .heart{
+      position:absolute;animation:floatUp linear infinite;opacity:0.95;font-size:18px;transform:translateY(120%);
+    }
+    @keyframes floatUp{
+      0%{transform:translateY(120%) rotate(0deg);opacity:0}
+      10%{opacity:1}
+      100%{transform:translateY(-140%) rotate(300deg);opacity:0}
+    }
+
+    footer{margin-top:18px;color:#8a5a66;font-size:13px}
+
+    /* small screens tweak */
+    @media (max-width:420px){
+      .face{font-size:28px}
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Secret Letter ✨</h1>
+      <p class="lead">Find all matching hearts to unlock your message.</p>
+    </header>
+
+    <main>
+      <div id="board" class="board" aria-live="polite"></div>
+
+      <div class="controls">
+        <button class="btn" id="shuffleBtn">Shuffle &amp; Restart</button>
+        <button class="btn ghost" id="hintBtn">Show Remaining (brief)</button>
+      </div>
+
+      <div class="status" id="status">Matches: <span id="matches">0</span> / <span id="pairs">6</span></div>
+    </main>
+
+    <footer>Made with ❤️ — Good luck!</footer>
+  </div>
+
+  <!-- Reveal modal -->
+  <div id="modal" class="modal" role="dialog" aria-modal="true">
+    <div class="card-modal">
+      <div class="hearts-anim" id="heartsAnim"></div>
+      <h2 style="color:var(--accent);margin:4px 0">You did it 🎉</h2>
+      <p class="reveal-msg" id="revealMsg"></p>
+      <div style="margin-top:12px;display:flex;gap:8px;justify-content:center">
+        <button class="btn" id="closeBtn">Close</button>
+        <button class="btn ghost" id="copyBtn">Copy message</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Configuration
+    const SECRET_MESSAGE = `I love you a lot`;
+    const PAIRS = 6; // number of pairs
+
+    // Game state
+    let firstCard = null;
+    let secondCard = null;
+    let lockBoard = false;
+    let matches = 0;
+
+    const boardEl = document.getElementById('board');
+    const matchesEl = document.getElementById('matches');
+    const pairsEl = document.getElementById('pairs');
+    const modal = document.getElementById('modal');
+    const revealMsg = document.getElementById('revealMsg');
+    const heartsAnim = document.getElementById('heartsAnim');
+
+    pairsEl.textContent = PAIRS;
+
+    // heart icons to use — each pair uses the same emoji
+    const hearts = ['💖','💘','💝','💓','💕','❣️','💗','💞','💟','♥️'];
+
+    function createDeck(pairs){
+      const chosen = hearts.slice(0); // copy
+      shuffleArray(chosen);
+      const selected = chosen.slice(0,pairs);
+      const deck = [];
+      selected.forEach((icon,i)=>{
+        deck.push({id:i,icon});
+        deck.push({id:i,icon});
+      });
+      return shuffleArray(deck);
+    }
+
+    function renderBoard(){
+      boardEl.innerHTML = '';
+      const deck = createDeck(PAIRS);
+      deck.forEach((cardObj, idx)=>{
+        const card = document.createElement('button');
+        card.className = 'card';
+        card.setAttribute('aria-label','memory card');
+        card.dataset.id = cardObj.id;
+        card.dataset.icon = cardObj.icon;
+        card.innerHTML = `\n          <div class="face back">❓</div>\n          <div class="face front">${cardObj.icon}</div>\n        `;
+        card.addEventListener('click', onCardClick);
+        boardEl.appendChild(card);
+      });
+      matches = 0;
+      matchesEl.textContent = matches;
+    }
+
+    function onCardClick(e){
+      if(lockBoard) return;
+      const card = e.currentTarget;
+      if(card === firstCard || card.classList.contains('locked')) return;
+
+      flipCard(card);
+
+      if(!firstCard){
+        firstCard = card;
+        return;
+      }
+
+      secondCard = card;
+      checkForMatch();
+    }
+
+    function flipCard(card){
+      card.classList.add('flipped');
+      // small 3D flip effect uses CSS rotateY
+    }
+
+    function unflipPair(){
+      lockBoard = true;
+      setTimeout(()=>{
+        firstCard.classList.remove('flipped');
+        secondCard.classList.remove('flipped');
+        resetTurn();
+      },700);
+    }
+
+    function lockPair(){
+      firstCard.classList.add('locked');
+      secondCard.classList.add('locked');
+      matches++;
+      matchesEl.textContent = matches;
+      resetTurn();
+      if(matches >= PAIRS) revealSecret();
+    }
+
+    function checkForMatch(){
+      const isMatch = firstCard.dataset.id === secondCard.dataset.id;
+      if(isMatch){
+        // small delay to let user see
+        setTimeout(()=>{
+          lockPair();
+        },350);
+      } else {
+        unflipPair();
+      }
+    }
+
+    function resetTurn(){
+      [firstCard, secondCard] = [null, null];
+      lockBoard = false;
+    }
+
+    function revealSecret(){
+      // fill modal message char by char for dramatics
+      modal.classList.add('show');
+      revealMsg.textContent = '';
+      let i = 0;
+      const txt = SECRET_MESSAGE;
+      const timer = setInterval(()=>{
+        revealMsg.textContent += txt[i];
+        i++;
+        if(i>=txt.length){
+          clearInterval(timer);
+        }
+      },110);
+      spawnHearts();
+    }
+
+    // utilities
+    function shuffleArray(a){
+      for(let i=a.length-1;i>0;i--){
+        const j = Math.floor(Math.random()*(i+1));
+        [a[i],a[j]] = [a[j],a[i]];
+      }
+      return a;
+    }
+
+    // UI controls
+    document.getElementById('shuffleBtn').addEventListener('click',()=>{
+      // reset state and re-render board
+      resetBoardQuick();
+      renderBoard();
+    });
+
+    document.getElementById('hintBtn').addEventListener('click',()=>{
+      hintRemaining();
+    });
+
+    document.getElementById('closeBtn').addEventListener('click',()=>{
+      modal.classList.remove('show');
+    });
+
+    document.getElementById('copyBtn').addEventListener('click',()=>{
+      navigator.clipboard.writeText(SECRET_MESSAGE).then(()=>{
+        alert('Message copied to clipboard');
+      }).catch(()=>alert('Could not copy'));
+    });
+
+    function resetBoardQuick(){
+      // flip everything back quickly and remove locked
+      const all = Array.from(document.querySelectorAll('.card'));
+      all.forEach(c=>{c.classList.remove('flipped','locked')});
+      resetTurn();
+      matches = 0;
+      matchesEl.textContent = matches;
+    }
+
+    function hintRemaining(){
+      // briefly highlight two matching cards that are still face-down
+      const faceDown = Array.from(document.querySelectorAll('.card:not(.flipped):not(.locked)'));
+      if(faceDown.length<2) return;
+      // find a pair
+      const map = {};
+      for(const c of faceDown){
+        const id = c.dataset.id;
+        if(map[id]){
+          // reveal briefly
+          c.classList.add('flipped');
+          map[id].classList.add('flipped');
+          setTimeout(()=>{c.classList.remove('flipped');map[id].classList.remove('flipped')},900);
+          return;
+        }
+        map[id] = c;
+      }
+      // fallback: just flip first two
+      faceDown[0].classList.add('flipped');
+      faceDown[1].classList.add('flipped');
+      setTimeout(()=>{faceDown[0].classList.remove('flipped');faceDown[1].classList.remove('flipped')},900);
+    }
+
+    // fun hearts animation spawn
+    function spawnHearts(){
+      heartsAnim.innerHTML = '';
+      for(let i=0;i<20;i++){
+        const el = document.createElement('div');
+        el.className = 'heart';
+        el.style.left = Math.random()*100 + '%';
+        el.style.fontSize = (12 + Math.random()*28) + 'px';
+        el.style.animationDuration = (3 + Math.random()*4) + 's';
+        el.textContent = '💞';
+        heartsAnim.appendChild(el);
+      }
+      setTimeout(()=>{heartsAnim.innerHTML=''},7000);
+    }
+
+    // init
+    renderBoard();
+
+    // accessibility: keyboard support
+    boardEl.addEventListener('keydown', e=>{
+      if(e.key === 'Enter'){ e.target.click(); }
+    });
+  </script>
+</body>
+</html>
